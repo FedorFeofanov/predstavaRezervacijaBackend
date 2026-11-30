@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.database import init_db
+
 from app.dependencies import get_current_user_id
 from app.exceptions import (
     InvalidCredentialsError,
@@ -14,16 +14,15 @@ from app.exceptions import (
 from app.handlers import auth, users
 
 
-@asynccontextmanager
+"""@asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
     yield
+"""
 
+app = FastAPI(title="Hackathon API")
 
-app = FastAPI(title="Hackathon API", lifespan=lifespan)
-
-
-# удалить НАХУЙ как лимиты обновятся и использовать Result паттерн (?)
+# не нравится добавлять хэндлер на каждое исключение, что то надо придумать
 def _error(status_code: int, detail: str, headers: dict[str, str] | None = None):
     async def handler(_: Request, __: Exception) -> JSONResponse:
         return JSONResponse({"detail": detail}, status_code=status_code, headers=headers)
@@ -40,7 +39,6 @@ app.add_exception_handler(
     _error(401, "Invalid or missing token", {"WWW-Authenticate": "Bearer"}),
 )
 app.add_exception_handler(UserNotFoundError, _error(404, "User not found"))
-#-------
 
 
 protected = [Depends(get_current_user_id)]
