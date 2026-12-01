@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 
 
 from app.dependencies import get_current_user_id
@@ -20,7 +21,15 @@ async def lifespan(_: FastAPI):
     yield
 """
 
-app = FastAPI(title="Hackathon API")
+app = FastAPI(title="Hackathon API", generate_unique_id_function=lambda route: route.name)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # не нравится добавлять хэндлер на каждое исключение, что то надо придумать
 def _error(status_code: int, detail: str, headers: dict[str, str] | None = None):
