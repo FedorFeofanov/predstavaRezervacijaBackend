@@ -18,3 +18,5 @@ class User(Base):
     nickname: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    is_admin: Mapped[bool] = mapped_column(default=False)

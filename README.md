@@ -1,69 +1,43 @@
-# Backend API (FastAPI)
+# Single-performance box office
 
-Бэкенд-сервис на **FastAPI**, **SQLAlchemy (async)** и **Alembic** с управлением зависимостями через `uv`.
+## Local setup
 
-## Стек
+Use Python 3.14 and uv. Run these commands in the backend directory. Copy the example only on first setup and keep your own .env private.
 
-- **Framework:** FastAPI + Uvicorn
-- **ORM & Migrations:** SQLAlchemy 2.x (`async_engine`, `asyncpg` / `aiosqlite`) + Alembic
-- **Validation & Config:** Pydantic v2 (`pydantic-settings`)
-- **Auth:** PyJWT
-
-## Быстрый старт
-
-### 1. Установка зависимостей
-
-```bash
-uv sync
-```
-
-### 2. Настройка окружения
-
-Создай файл `.env` на основе `.env.example` в корне проекта и укажи переменные окружения:
-
-Для постгреса
-
-```env
-DATABASE_URL= я скину
-```
-
-Для локального старта на SQLite можно указать:
-
-```env
-DATABASE_URL=sqlite+aiosqlite:///./app.db
-```
-
-### 3. Миграции базы данных (С ЭТИМ ОСТОРОЖНО, КОГДА БУДЕМ ДЕЛАТЬ РАЗНЫЕ ЗАДАЧИ С РАНЫМИ МОДЕЛЯМИ НАДО БУДЕТ ОСТОРОЖНО РАБОТАТЬ)
-
-Создание и накатывание миграций когда меняете модели:
-
-Создать новую миграцию после изменения моделей:
-
-```bash
-uv run alembic revision --autogenerate -m "описание, как коммиты в гите"
-```
-
-Применить миграции к текущей БД:
-
-```bash
+```powershell
+uv sync --locked
+Copy-Item .env.example .env
 uv run alembic upgrade head
-```
-
-### 4. Запуск приложения
-
-```bash
+uv run python -m app.admin
 uv run uvicorn app.main:app --reload
 ```
 
-Документация API будет доступна по адресу `http://127.0.0.1:8000/docs`.
+If the virtual environment already exists, you can replace `uv run` with `.\.venv\Scripts\` before each executable. For example, run `.\.venv\Scripts\python -m app.admin` to create an administrator. The command prompts for a new username and password. There is no shared login or public registration endpoint. Accounts created by the original template remain non-admin.
 
-## Переключение с SQLite на PostgreSQL (с чистой базой)
+Start the Vite app in the frontend directory with `npm ci` and `npm run dev`. Open [the reservation form](http://localhost:5173/) or [the admin panel](http://localhost:5173/admin). The [API explorer](http://127.0.0.1:8000/docs) runs on port 8000.
 
-1. Обнови `DATABASE_URL` в `.env` на строку подключения к PostgreSQL (`postgresql+asyncpg://...`).
-2. При необходимости удали старые ревизии из `alembic/versions/` (если начинаешь историю миграций с нуля под PostgreSQL).
-3. Сгенерируй и примени миграцию:
+In local development, `MAIL_MODE=console` writes each email to `.outbox/ticket-001.html` or the corresponding ticket number and prints the file path. Open the file and click **Get your ticket**. Confirm on the page, then reuse the same link to show or print the ticket. These local files contain names and private links. Keep the folder private and remove previews after testing.
 
-```bash
-uv run alembic revision --autogenerate -m "init_postgres"
-uv run alembic upgrade head
+## Configure a real performance
+
+Edit the backend .env and restart the API. The title, date, time, theatre, venue and capacity in .env.example are samples. Set all of them before opening bookings. Date and time are venue-local display strings. The application does not automatically close bookings at showtime. Keep capacity consistent across workers and use one database per performance.
+
+- Set `FRONTEND_URL` to the public HTTPS origin that serves the React app. Serve /ticket and /admin through the same index.html fallback. Proxy /api to FastAPI, stripping the /api prefix.
+- Set `MAIL_MODE=brevo`, `SENDER_EMAIL` to a verified sender and `BREVO_API_KEY` to a private [Brevo transactional email API](https://developers.brevo.com/reference/send-transac-email) key. Check the account's sending allowance and test delivery to a mailbox you control. A provider rejection releases a new hold. A successful API response only indicates acceptance for delivery.
+- Use a stable private `JWT_SECRET` for all workers, for example the output of `python -c "import secrets; print(secrets.token_hex(32))"`. Without one, restarting the server invalidates logins. Keep API keys and the signing secret out of Vite variables.
+- Use a persistent SQLite file on a single host or a shared PostgreSQL database with a postgresql+asyncpg URL. Run migrations before starting the server. Use HTTPS and configure rate limiting at the reverse proxy for /api/reservations and /api/auth/login to protect availability and email quota. No per-guest seat cap is imposed beyond availability.
+
+## Reservation rules
+
+Writes serialize against the single performance row. The available count subtracts confirmed seats and unexpired holds. Seats return automatically when the 15-minute deadline passes. Expired rows stay visible for reporting. The server checks the deadline at confirmation even if the browser has an old page. Ticket numbers are sequential and displayed as #001, #002 and so on. Only a random private link can access a ticket. Its token travels in the URL fragment and API request body. The database stores its hash.
+
+Admins can create confirmed tickets or pending holds. Changing the email address sends a new link and invalidates the old one. Renewing an expired hold or returning a confirmed ticket to pending also sends a fresh link. Ordinary edits preserve the link. Deleting a row invalidates its ticket. CSV export includes all statuses, including expired rows. Filter to confirmed rows for a door list.
+
+## Verification
+
+```powershell
+uv run python -m unittest -v
+uv run alembic check
 ```
+
+The tests use temporary SQLite databases and never contact Brevo. Regenerate the frontend API with `npm run gen:api` after changing the schema.

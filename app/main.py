@@ -1,37 +1,28 @@
-from contextlib import asynccontextmanager
-
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import get_settings
+from app.dependencies import require_admin
+from app.exceptions import InvalidCredentialsError, InvalidTokenError, UserNotFoundError
+from app.handlers import auth, reservations, users
 
-from app.dependencies import get_current_user_id
-from app.exceptions import (
-    InvalidCredentialsError,
-    InvalidTokenError,
-    NicknameTakenError,
-    UserNotFoundError,
-)
-from app.handlers import auth, users
-
-
-"""@asynccontextmanager
-async def lifespan(_: FastAPI):
-    await init_db()
-    yield
-"""
-
-app = FastAPI(title="Hackathon API", generate_unique_id_function=lambda route: route.name)
-
+app = FastAPI(title="Theatre box office", generate_unique_id_function=lambda route: route.name)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[str(get_settings().frontend_url).rstrip("/")],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-# не нравится добавлять хэндлер на каждое исключение, что то надо придумать
+
+@app.middleware("http")
+async def prevent_caching(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def _error(status_code: int, detail: str, headers: dict[str, str] | None = None):
     async def handler(_: Request, __: Exception) -> JSONResponse:
         return JSONResponse({"detail": detail}, status_code=status_code, headers=headers)
@@ -39,17 +30,11 @@ def _error(status_code: int, detail: str, headers: dict[str, str] | None = None)
     return handler
 
 
-app.add_exception_handler(NicknameTakenError, _error(409, "Nickname already taken"))
-app.add_exception_handler(
-    InvalidCredentialsError, _error(401, "Invalid nickname or password")
-)
-app.add_exception_handler(
-    InvalidTokenError,
-    _error(401, "Invalid or missing token", {"WWW-Authenticate": "Bearer"}),
-)
+app.add_exception_handler(InvalidCredentialsError, _error(401, "Invalid username or password"))
+app.add_exception_handler(InvalidTokenError, _error(401, "Please sign in again.", {"WWW-Authenticate": "Bearer"}))
 app.add_exception_handler(UserNotFoundError, _error(404, "User not found"))
 
-
-protected = [Depends(get_current_user_id)]
 app.include_router(auth.router)
-app.include_router(users.router, dependencies=protected)
+app.include_router(users.router, dependencies=[Depends(require_admin)])
+app.include_router(reservations.router)
+app.include_router(reservations.admin)

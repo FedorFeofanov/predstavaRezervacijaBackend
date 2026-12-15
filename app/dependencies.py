@@ -23,10 +23,8 @@ def get_user_repository(session: SessionDep) -> UserRepository:
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repository)]
 
 
-
-
-def get_auth_service(session: SessionDep, users: UserRepoDep) -> AuthService:
-    return AuthService(session, users)
+def get_auth_service(users: UserRepoDep) -> AuthService:
+    return AuthService(users)
 
 
 def get_user_service(users: UserRepoDep) -> UserService:
@@ -50,3 +48,9 @@ async def get_current_user_id(
 
 
 CurrentUserId = Annotated[UUID, Depends(get_current_user_id)]
+
+
+async def require_admin(user_id: CurrentUserId, users: UserRepoDep) -> None:
+    user = await users.get_by_id(user_id)
+    if not user or not user.is_admin:
+        raise InvalidTokenError

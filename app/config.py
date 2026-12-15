@@ -1,18 +1,30 @@
+import secrets
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import Field, HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Все настройки читаются из переменных окружения / файла .env."""
-
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     database_url: str = "sqlite+aiosqlite:///./app.db"
-    jwt_secret: str
+    jwt_secret: str = Field(default_factory=lambda: secrets.token_hex(32), min_length=32)
     jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 60 * 24
+    jwt_expire_minutes: int = 480
     debug: bool = False
+
+    play_title: str = "Midnight Waltz"
+    theatre: str = "Lumière Theatre"
+    venue: str = "Grand Hall, Belgrade"
+    show_date: str = "December 31, 2026"
+    show_time: str = "8:00 PM"
+    seat_capacity: int = Field(default=300, ge=1)
+    frontend_url: HttpUrl = HttpUrl("http://localhost:5173")
+    mail_mode: Literal["brevo", "console"] = "brevo"
+    brevo_api_key: str = ""
+    sender_email: str = ""
 
 
 @lru_cache

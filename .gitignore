@@ -11,3 +11,7 @@ wheels/
 
 .env
 .idea
+
+*.db
+*.db-*
+.outbox/
