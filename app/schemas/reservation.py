@@ -12,6 +12,7 @@ class Show(BaseModel):
     available: int
     capacity: int
     hold_minutes: int
+    phone_confirmation_min_seats: int
 
 
 class Booking(BaseModel):
@@ -33,10 +34,11 @@ class AdminBooking(Booking):
 
 
 class TicketKey(BaseModel):
-    token: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+    token: str = Field(pattern=r"^(?:[1-9][0-9]{0,8}\.)?[a-zA-Z0-9_-]{43}$")
 
 
 class Hold(BaseModel):
+    phone_ticket_token: str | None = None
     expires_at: int
     contact_email: str
     contact_phone: str
@@ -48,6 +50,10 @@ class Ticket(BaseModel):
     name: str
     seats: int
     status: Literal["pending", "confirmed", "expired"]
+
+
+class GuestTicket(Ticket):
+    contact_phone: str | None = None
 
 
 class AdminReservation(Ticket):

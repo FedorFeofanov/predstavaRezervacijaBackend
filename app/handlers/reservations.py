@@ -2,15 +2,16 @@ import csv
 from datetime import UTC, datetime
 from io import StringIO
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.dependencies import SessionDep, require_admin
 from app.models import Reservation
-from app.schemas.reservation import AdminBooking, AdminReservation, Booking, Hold, Show, Ticket, TicketKey
+from app.schemas.reservation import AdminBooking, AdminReservation, Booking, GuestTicket, Hold, Show, Ticket, TicketKey
 from app.services.reservations import (
-    HOLD_MINUTES, available, by_id, by_token, describe, lock_inventory, now_ms, save,
+    HOLD_MINUTES, PHONE_CONFIRMATION_MIN_SEATS, available, by_id, by_token, confirm,
+    confirmed_ticket_link_key, describe, lock_inventory, now_ms, save,
 )
 
 router = APIRouter(tags=["reservations"])
@@ -22,34 +23,50 @@ async def get_show(session: SessionDep) -> Show:
     settings = get_settings()
     return Show(title=settings.play_title, theatre=settings.theatre, venue=settings.venue,
                 date=settings.show_date, time=settings.show_time, capacity=settings.seat_capacity,
-                available=await available(session, now_ms()), hold_minutes=HOLD_MINUTES)
+                available=await available(session, now_ms()), hold_minutes=HOLD_MINUTES,
+                phone_confirmation_min_seats=PHONE_CONFIRMATION_MIN_SEATS)
 
 
-@router.post("/reservations", status_code=201)
-async def reserve(body: Booking, session: SessionDep) -> Hold:
-    row = await save(session, body)
+@router.post("/reservations", status_code=201, response_model_exclude_none=True)
+async def reserve(body: Booking, session: SessionDep, tasks: BackgroundTasks) -> Hold:
+    row, phone_token = await save(session, body, tasks)
     settings = get_settings()
     return Hold(
+        phone_ticket_token=phone_token,
         expires_at=row.expires_at,
         contact_email=settings.contact_email.strip(),
         contact_phone=settings.contact_phone.strip(),
     )
 
 
-@router.post("/ticket", response_model=Ticket)
-async def get_ticket(body: TicketKey, session: SessionDep):
-    return describe(await by_token(session, body.token), now_ms())
+@router.post("/ticket", response_model_exclude_none=True)
+async def get_ticket(body: TicketKey, session: SessionDep) -> GuestTicket:
+    row = await by_token(session, body.token)
+    ticket = describe(row, now_ms())
+    phone = get_settings().contact_phone.strip() if row.seats >= PHONE_CONFIRMATION_MIN_SEATS else None
+    return GuestTicket(**ticket.model_dump(exclude={"email", "created_at"}), contact_phone=phone)
 
 
 @router.post("/ticket/confirm", response_model=Ticket)
 async def confirm_ticket(body: TicketKey, session: SessionDep):
     now = await lock_inventory(session)
     row = await by_token(session, body.token)
-    if not row.confirmed and row.expires_at <= now:
-        raise HTTPException(410, "Rok za potvrdu je istekao. Rezervišite mesta ponovo.")
-    row.confirmed = True
-    await session.commit()
-    return describe(row, now)
+    return await confirm(session, row, now, admin=False)
+
+
+@admin.post("/{reservation_id}/confirm")
+async def confirm_reservation(reservation_id: int, session: SessionDep) -> AdminReservation:
+    now = await lock_inventory(session)
+    row = await by_id(session, reservation_id)
+    return await confirm(session, row, now, admin=True)
+
+
+@admin.get("/{reservation_id}/ticket-link")
+async def get_ticket_link(reservation_id: int, session: SessionDep) -> str:
+    row = await by_id(session, reservation_id)
+    if not row.confirmed:
+        raise HTTPException(409, "Link do karte je dostupan tek nakon potvrde rezervacije.")
+    return get_settings().ticket_url(confirmed_ticket_link_key(row))
 
 
 @admin.get("")
@@ -60,13 +77,17 @@ async def list_reservations(session: SessionDep) -> list[AdminReservation]:
 
 
 @admin.post("", status_code=201)
-async def create_reservation(body: AdminBooking, session: SessionDep) -> AdminReservation:
-    return describe(await save(session, body), now_ms())
+async def create_reservation(body: AdminBooking, session: SessionDep, tasks: BackgroundTasks) -> AdminReservation:
+    row, _ = await save(session, body, tasks)
+    return describe(row, now_ms())
 
 
 @admin.put("/{reservation_id}")
-async def edit_reservation(reservation_id: int, body: AdminBooking, session: SessionDep) -> AdminReservation:
-    return describe(await save(session, body, reservation_id), now_ms())
+async def edit_reservation(
+    reservation_id: int, body: AdminBooking, session: SessionDep, tasks: BackgroundTasks,
+) -> AdminReservation:
+    row, _ = await save(session, body, tasks, reservation_id)
+    return describe(row, now_ms())
 
 
 @admin.delete("/{reservation_id}", status_code=204)

@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     contact_email: str = ""
     contact_phone: str = ""
 
+    def ticket_url(self, token: str) -> str:
+        return f"{str(self.frontend_url).rstrip('/')}/ticket#{token}"
+
 
 @lru_cache
 def get_settings() -> Settings:

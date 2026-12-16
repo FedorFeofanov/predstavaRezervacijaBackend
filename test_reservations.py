@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import get_settings
@@ -37,6 +38,7 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
 
         self.enterContext(patch.dict(app.dependency_overrides, {get_session: override}))
         self.enterContext(patch.object(get_settings(), "seat_capacity", 3))
+        self.enterContext(patch.object(get_settings(), "contact_email", ""))
         self.send = self.enterContext(patch("app.services.reservations.send_ticket", new_callable=AsyncMock))
         self.time = self.enterContext(patch("app.services.reservations.now_ms", return_value=1000000))
         self.enterContext(patch("app.handlers.reservations.now_ms", self.time))
@@ -71,6 +73,74 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("contact_email", ticket)
             self.assertNotIn("contact_phone", ticket)
 
+    async def test_phone_threshold_and_admin_ticket(self):
+        with (patch.object(get_settings(), "seat_capacity", 50),
+              patch.object(get_settings(), "contact_phone", "+381 21 123 456")):
+            show = (await self.client.get("/show")).json()
+            self.assertEqual(show["phone_confirmation_min_seats"], 20)
+            small = await self.client.post("/reservations", json={**guest, "seats": 19})
+            self.assertEqual(small.status_code, 201)
+            self.assertNotIn("phone_ticket_token", small.json())
+            self.send.assert_awaited_once()
+            self.send.reset_mock()
+
+            hold = await self.client.post("/reservations", json={**guest, "seats": 20})
+            key = {"token": hold.json()["phone_ticket_token"]}
+            self.assertEqual(await self.available(), 11)
+            ticket = (await self.client.post("/ticket", json=key)).json()
+            self.assertEqual(ticket["contact_phone"], "+381 21 123 456")
+            self.assertEqual(ticket["status"], "pending")
+            self.assertEqual((await self.client.post("/ticket/confirm", json=key)).status_code, 403)
+            path = f"{admin}/{ticket['id']}/confirm"
+            for headers in [{}, self.visitor]:
+                self.assertEqual((await self.client.post(path, headers=headers)).status_code, 401)
+            self.send.assert_not_awaited()
+
+            responses = await asyncio.gather(*(self.client.post(path, headers=self.auth) for _ in range(2)))
+            self.assertTrue(all(r.json()["status"] == "confirmed" for r in responses))
+            self.send.assert_awaited_once()
+            row, sent, _ = self.send.await_args.args
+            self.assertEqual(row.email, guest["email"])
+            self.assertTrue(row.confirmed)
+            self.time.return_value += 900000
+            self.assertEqual(await self.available(), 30)
+            for link in [key, {"token": sent}]:
+                result = (await self.client.post("/ticket", json=link)).json()
+                self.assertEqual(result["status"], "confirmed")
+                self.assertEqual(result["seats"], 20)
+                self.assertNotIn("email", result)
+            tampered = {"token": sent[:-1] + ("B" if sent[-1] == "A" else "A")}
+            self.assertEqual((await self.client.post("/ticket", json=tampered)).status_code, 404)
+            await self.client.delete(f"{admin}/{ticket['id']}", headers=self.auth)
+            self.assertEqual((await self.client.post("/ticket", json={"token": sent})).status_code, 404)
+
+    async def test_expired_phone_hold(self):
+        with patch.object(get_settings(), "seat_capacity", 25):
+            hold = await self.client.post("/reservations", json={**guest, "seats": 21})
+            self.assertEqual(hold.status_code, 201)
+            self.assertEqual(await self.available(), 4)
+            self.time.return_value += 900000
+            self.assertEqual(await self.available(), 25)
+            result = await self.client.post(f"{admin}/1/confirm", headers=self.auth)
+            self.assertEqual(result.status_code, 410)
+            self.send.assert_not_awaited()
+
+    async def test_admin_retry_and_edit_confirmation(self):
+        key = await self.hold()
+        self.send.reset_mock()
+        self.send.side_effect = HTTPException(503, "offline")
+        failure = await self.client.post(f"{admin}/1/confirm", headers=self.auth)
+        self.assertEqual(failure.status_code, 503)
+        self.assertEqual((await self.client.post("/ticket", json=key)).json()["status"], "pending")
+        self.send.reset_mock(side_effect=True)
+        for _ in range(2):
+            result = await self.client.put(f"{admin}/1", headers=self.auth, json={**guest, "confirmed": True})
+            self.assertEqual(result.json()["status"], "confirmed")
+        self.send.assert_awaited_once()
+        link = {"token": self.send.await_args.args[1]}
+        self.assertEqual((await self.client.post("/ticket", json=link)).json()["status"], "confirmed")
+        self.assertEqual((await self.client.post("/ticket", json=key)).json()["status"], "confirmed")
+
     async def test_confirm_and_reopen(self):
         key = await self.hold()
         self.assertEqual(await self.available(), 1)
@@ -84,6 +154,28 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
         for path in ["/ticket", "/ticket/confirm"]:
             self.assertEqual((await self.client.post(path, json=key)).json()["status"], "confirmed")
         self.assertEqual(await self.available(), 1)
+
+    async def test_admin_copy_ticket_link(self):
+        key = await self.hold()
+        path = f"{admin}/1/ticket-link"
+        self.assertEqual((await self.client.get(path, headers=self.auth)).status_code, 409)
+        await self.client.post("/ticket/confirm", json=key)
+        for headers in [{}, self.visitor]:
+            self.assertEqual((await self.client.get(path, headers=headers)).status_code, 401)
+        response = await self.client.get(path, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        url, token = response.json().split("#")
+        self.assertEqual(url, str(get_settings().frontend_url).rstrip("/") + "/ticket")
+        copied = {"token": token}
+        for link in [key, copied]:
+            result = (await self.client.post("/ticket", json=link)).json()
+            self.assertEqual(result["status"], "confirmed")
+            self.assertEqual(result["id"], 1)
+        self.send.assert_awaited_once()
+        await self.client.delete(f"{admin}/1", headers=self.auth)
+        self.assertEqual((await self.client.get(path, headers=self.auth)).status_code, 404)
+        self.assertEqual((await self.client.post("/ticket", json=copied)).status_code, 404)
 
     async def test_expiry_boundary(self):
         key = await self.hold()
@@ -100,6 +192,61 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(r.status_code for r in results), [201, 409, 409, 409, 409])
         self.send.assert_awaited_once()
         self.assertEqual(await self.available(), 1)
+
+    async def test_sold_out_once_per_transition(self):
+        with (patch.object(get_settings(), "contact_email", " office@example.com "),
+              patch("app.services.mail._deliver") as deliver):
+            await self.hold()
+            deliver.assert_not_awaited()
+            last = {**guest, "seats": 1}
+            responses = await asyncio.gather(*(self.client.post("/reservations", json=last) for _ in range(3)))
+            self.assertEqual(sorted(r.status_code for r in responses), [201, 409, 409])
+            key = {"token": self.send.await_args.args[1]}
+            self.assertEqual(await self.available(), 0)
+            self.assertEqual((await self.client.post("/ticket/confirm", json=key)).status_code, 200)
+            deliver.assert_awaited_once()
+            self.assertEqual(deliver.await_args.kwargs["recipient"], "office@example.com")
+            self.assertEqual(deliver.await_args.kwargs["subject"], "All seats reserved")
+            self.time.return_value += 900000
+            self.assertEqual(await self.available(), 2)
+            result = await self.client.post("/reservations", json=guest)
+            self.assertEqual(result.status_code, 201)
+            self.assertEqual(deliver.await_count, 2)
+
+    async def test_sold_out_phone_and_admin(self):
+        with (patch.object(get_settings(), "seat_capacity", 20),
+              patch.object(get_settings(), "contact_email", "office@example.com"),
+              patch("app.services.mail._deliver") as deliver):
+            group = {**guest, "seats": 20}
+            result = await self.client.post("/reservations", json=group)
+            self.assertIn("phone_ticket_token", result.json())
+            self.send.assert_not_awaited()
+            deliver.assert_awaited_once()
+            path = f"{admin}/1"
+            await self.client.post(path + "/confirm", headers=self.auth)
+            self.send.assert_awaited_once()
+            for seats, alerts in [(20, 1), (19, 1), (20, 2)]:
+                edit = {**group, "confirmed": True, "seats": seats}
+                response = await self.client.put(path, json=edit, headers=self.auth)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(deliver.await_count, alerts)
+            await self.client.delete(path, headers=self.auth)
+            await self.client.post(admin, json={**group, "confirmed": True}, headers=self.auth)
+            self.assertEqual(deliver.await_count, 3)
+
+    async def test_sold_out_delivery_failures(self):
+        with (patch.object(get_settings(), "contact_email", "office@example.com"),
+              patch("app.services.mail._deliver", side_effect=HTTPException(503, "offline")) as deliver):
+            last = {**guest, "seats": 3}
+            self.send.side_effect = HTTPException(503, "offline")
+            self.assertEqual((await self.client.post("/reservations", json=last)).status_code, 503)
+            deliver.assert_not_awaited()
+            self.assertEqual(await self.available(), 3)
+            self.send.reset_mock(side_effect=True)
+            with self.assertLogs("app.services.mail", level="ERROR"):
+                self.assertEqual((await self.client.post("/reservations", json=last)).status_code, 201)
+            self.assertEqual(await self.available(), 0)
+            deliver.assert_awaited_once()
 
     async def test_brevo_failure_releases_seats(self):
         with (patch("app.services.reservations.send_ticket", send_ticket),

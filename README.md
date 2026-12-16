@@ -16,23 +16,31 @@ If the virtual environment already exists, you can replace `uv run` with `.\.ven
 
 Start the Vite app in the frontend directory with `npm ci` and `npm run dev`. Open [the reservation form](http://localhost:5173/) or [the admin panel](http://localhost:5173/admin). The [API explorer](http://127.0.0.1:8000/docs) runs on port 8000.
 
-In local development, `MAIL_MODE=console` writes each email to `.outbox/ticket-001.html` or the corresponding ticket number and prints the file path. Open the file and click **Preuzmite kartu**. Confirm on the page, then reuse the same link to show or print the ticket. These local files contain names and private links. Keep the folder private and remove previews after testing.
+In local development, `MAIL_MODE=console` writes each guest email to `.outbox/ticket-001.html` or the corresponding ticket number and prints the file path. Open the file and click **Preuzmite kartu**. Confirm on the page, then use **Sačuvaj kartu** to download a PDF. The same email link reopens the current ticket. These local files contain names and private links. Keep the folder private and remove previews after testing.
 
 ## Configure a real performance
 
 Edit the backend .env and restart the API. The title, date, time, theatre, venue and capacity in .env.example are samples. Set all of them before opening bookings. Date and time are venue-local display strings. The application does not automatically close bookings at showtime. Keep capacity consistent across workers and use one database per performance.
 
 - Set `FRONTEND_URL` to the public HTTPS origin that serves the React app. Serve /ticket and /admin through the same index.html fallback. Proxy /api to FastAPI, stripping the /api prefix.
-- Set `CONTACT_EMAIL` and `CONTACT_PHONE` to the guest support details shown after a successful booking. Blank fields are hidden. These settings are independent of the sending address.
+- Set `CONTACT_EMAIL` and `CONTACT_PHONE` to the guest support details shown after a successful booking. Set `CONTACT_PHONE` before opening group bookings. If blank, the group page asks guests to contact the organizer without showing a phone link. These settings are independent of the sending address.
 - Set `MAIL_MODE=brevo`, `SENDER_EMAIL` to a verified sender and `BREVO_API_KEY` to a private [Brevo transactional email API](https://developers.brevo.com/reference/send-transac-email) key. Check the account's sending allowance and test delivery to a mailbox you control. A provider rejection releases a new hold. A successful API response only indicates acceptance for delivery.
-- Use a stable private `JWT_SECRET` for all workers, for example the output of `python -c "import secrets; print(secrets.token_hex(32))"`. Without one, restarting the server invalidates logins. Keep API keys and the signing secret out of Vite variables.
+- Use a stable private `JWT_SECRET` for all workers, for example the output of `python -c "import secrets; print(secrets.token_hex(32))"`. Without one, restarting the server invalidates logins and signed links sent on admin confirmation. Keep API keys and the signing secret out of Vite variables.
 - Use a persistent SQLite file on a single host or a shared PostgreSQL database with a postgresql+asyncpg URL. Run migrations before starting the server. Use HTTPS and configure rate limiting at the reverse proxy for /api/reservations and /api/auth/login to protect availability and email quota. No per-guest seat cap is imposed beyond availability.
 
 ## Reservation rules
 
-Writes serialize against the single performance row. The available count subtracts confirmed seats and unexpired holds. Seats return automatically when the 15-minute deadline passes. Expired rows stay visible for reporting. The server checks the deadline at confirmation even if the browser has an old page. Ticket numbers are sequential and displayed as #001, #002 and so on. Only a random private link can access a ticket. Its token travels in the URL fragment and API request body. The database stores its hash.
+Writes serialize against the single performance row. The available count subtracts confirmed seats and unexpired holds. Seats return automatically when the 15-minute deadline passes. Expired rows stay visible for reporting. The server checks the deadline at confirmation even if the browser has an old page. Ticket numbers are sequential and displayed as #001, #002 and so on. Ticket access requires a private link. The random token travels in the URL fragment and API request body. The database stores its hash.
 
-Admins can create confirmed tickets or pending holds. Changing the email address sends a new link and invalidates the old one. Renewing an expired hold or returning a confirmed ticket to pending also sends a fresh link. Ordinary edits preserve the link. Deleting a row invalidates its ticket. CSV export includes all statuses, including expired rows. Filter to confirmed rows for a door list.
+When availability reaches zero, the homepage shows **Sva mesta su zauzeta**. It checks availability every 15 seconds and restores the form if seats reopen. Each time a booking or admin edit takes the last available seat, the organizer receives an **All seats reserved** email at `CONTACT_EMAIL`. Active holds count toward this alert. Confirming them does not repeat it. Leave the address blank to disable the alert. Console mode saves the latest alert to `.outbox/sold-out.html`. A delivery failure is logged and leaves the reservation intact.
+
+Guests booking 1–19 seats receive an email link for self-confirmation. For 20 or more seats the initial hold sends no email to the guest. The guest sees the deadline, reservation number and phone instructions. The private page refreshes every five seconds while pending. Guests cannot confirm these groups through the public API.
+
+In the admin table, find the pending reservation by number, verify the guest's details and choose **Potvrdite** followed by **Potvrdite i pošaljite kartu**. Admin confirmation sends a signed link to the ticket and keeps the original guest page valid. If the mail service rejects the message the hold stays pending and can be retried before expiry. An expired reservation must be booked again or renewed as a pending hold.
+
+Use the link icon beside a confirmed reservation to copy its private ticket URL without sending another email. If clipboard access is blocked, a dialog shows the link for manual copying. Anyone with the link can view and download that ticket. Copied links use the same stable `JWT_SECRET` as admin confirmation emails.
+
+Creating an already confirmed reservation also sends its ticket. Updating the email address invalidates the previous links. Pending groups still require a call. Deleting a row invalidates its ticket. CSV export includes all statuses, including expired rows. Filter to confirmed rows for a door list.
 
 ## Verification
 
