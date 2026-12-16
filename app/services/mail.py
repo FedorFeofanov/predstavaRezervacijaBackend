@@ -16,23 +16,24 @@ async def send_ticket(row: Reservation, token: str, minutes: int) -> None:
                     f"Open your ticket and confirm within {minutes} minutes to keep your seats.")
     title = settings.play_title
     details = f"{title} · {settings.show_date} · {settings.show_time} · {settings.venue}"
+    html_content = f"""<html><head><meta charset="utf-8"></head><body style="color:#142e25;font:16px Arial,sans-serif">
+        <h1>{escape(title)}</h1><p>Hello {escape(row.name)},</p>
+        <p>{escape(details)}<br>{seats} · #{row.id:03d}</p>
+        <p>{instructions}</p><p><a href="{escape(link)}"
+        style="display:inline-block;background:#0e4031;color:white;padding:15px 22px;border-radius:5px;text-decoration:none">Get your ticket</a></p>
+        <p>Keep this email to reopen your ticket.</p></body></html>"""
     message = {
         "sender": {"email": settings.sender_email, "name": settings.theatre},
         "to": [{"email": row.email}],
         "subject": f"{title} — {'Your ticket' if row.confirmed else 'Confirm your reservation'}",
         "textContent": f"Hello {row.name}, {details} ({seats}). {instructions} Get your ticket: {link}",
-        "htmlContent": f"""<html><head><meta charset="utf-8"></head><body style="color:#142e25;font:16px Arial,sans-serif">
-        <h1>{escape(title)}</h1><p>Hello {escape(row.name)},</p>
-        <p>{escape(details)}<br>{seats} · #{row.id:03d}</p>
-        <p>{instructions}</p><p><a href="{escape(link)}"
-        style="display:inline-block;background:#0e4031;color:white;padding:15px 22px;border-radius:5px;text-decoration:none">Get your ticket</a></p>
-        <p>Keep this email to reopen your ticket.</p></body></html>""",
+        "htmlContent": html_content,
     }
     if settings.mail_mode == "console":
         preview = Path(".outbox") / f"ticket-{row.id:03d}.html"
         try:
             preview.parent.mkdir(exist_ok=True)
-            preview.write_text(message["htmlContent"], encoding="utf-8")
+            preview.write_text(html_content, encoding="utf-8")
         except OSError:
             raise HTTPException(503, "Could not save the local email preview.") from None
         print(f"Development email saved to {preview.resolve()}", flush=True)

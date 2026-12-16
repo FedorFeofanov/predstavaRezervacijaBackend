@@ -10,7 +10,7 @@ from app.security import hash_password
 async def create_admin():
     name = input("New admin username: ").strip()
     password = getpass("New password: ")
-    if not 3 <= len(name) <= 50 or len(password) < 12 or len(password.encode()) > 72:
+    if not 3 <= len(name) <= 50 or len(password) < 10 or len(password.encode()) > 72:
         raise SystemExit("Use a 3–50 character username and at least 12 password characters (max 72 bytes).")
     if password != getpass("Repeat password: "):
         raise SystemExit("Passwords do not match.")
