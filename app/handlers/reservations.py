@@ -28,7 +28,12 @@ async def get_show(session: SessionDep) -> Show:
 @router.post("/reservations", status_code=201)
 async def reserve(body: Booking, session: SessionDep) -> Hold:
     row = await save(session, body)
-    return Hold(expires_at=row.expires_at)
+    settings = get_settings()
+    return Hold(
+        expires_at=row.expires_at,
+        contact_email=settings.contact_email.strip(),
+        contact_phone=settings.contact_phone.strip(),
+    )
 
 
 @router.post("/ticket", response_model=Ticket)

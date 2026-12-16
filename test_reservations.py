@@ -56,8 +56,20 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
     async def hold(self):
         result = await self.client.post("/reservations", json=guest)
         self.assertEqual(result.status_code, 201, result.text)
-        self.assertEqual(result.json(), {"expires_at": 1900000})
+        self.assertEqual(result.json()["expires_at"], 1900000)
+        self.assertEqual(set(result.json()), {"expires_at", "contact_email", "contact_phone"})
         return {"token": self.send.await_args.args[1]}
+
+    async def test_reservation_contacts(self):
+        with (patch.object(get_settings(), "contact_email", " blagajna@example.com "),
+              patch.object(get_settings(), "contact_phone", "+381 21 123 456")):
+            result = await self.client.post("/reservations", json=guest)
+            self.assertEqual(result.json()["contact_email"], "blagajna@example.com")
+            self.assertEqual(result.json()["contact_phone"], "+381 21 123 456")
+            key = {"token": self.send.await_args.args[1]}
+            ticket = (await self.client.post("/ticket", json=key)).json()
+            self.assertNotIn("contact_email", ticket)
+            self.assertNotIn("contact_phone", ticket)
 
     async def test_confirm_and_reopen(self):
         key = await self.hold()

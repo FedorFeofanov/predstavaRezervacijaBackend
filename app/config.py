@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     mail_mode: Literal["brevo", "console"] = "brevo"
     brevo_api_key: str = ""
     sender_email: str = ""
+    contact_email: str = ""
+    contact_phone: str = ""
 
 
 @lru_cache

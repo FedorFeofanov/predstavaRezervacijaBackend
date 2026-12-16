@@ -38,9 +38,12 @@ class TicketKey(BaseModel):
 
 class Hold(BaseModel):
     expires_at: int
+    contact_email: str
+    contact_phone: str
 
 
-class Ticket(Hold):
+class Ticket(BaseModel):
+    expires_at: int
     id: int
     name: str
     seats: int
