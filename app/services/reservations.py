@@ -2,8 +2,10 @@ import hashlib
 import secrets
 import time
 
+from typing import Literal
+
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import CursorResult, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -26,6 +28,7 @@ def digest(token: str) -> str:
 async def lock_inventory(session: AsyncSession) -> int:
     # Take a write lock even on SQLite, where SELECT FOR UPDATE is ignored.
     result = await session.execute(update(Performance).where(Performance.id == 1).values(id=1))
+    assert isinstance(result, CursorResult)
     if result.rowcount != 1:
         raise RuntimeError("Missing performance. Run alembic upgrade head.")
     return now_ms()
@@ -41,7 +44,9 @@ async def available(session: AsyncSession, now: int, exclude: int | None = None)
 
 
 def describe(row: Reservation, now: int) -> AdminReservation:
-    status = "confirmed" if row.confirmed else ("pending" if row.expires_at > now else "expired")
+    status: Literal["pending", "confirmed", "expired"] = (
+        "confirmed" if row.confirmed else ("pending" if row.expires_at > now else "expired")
+    )
     return AdminReservation(id=row.id, email=row.email, name=row.name, seats=row.seats,
                             created_at=row.created_at, expires_at=row.expires_at, status=status)
 
