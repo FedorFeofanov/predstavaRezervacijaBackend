@@ -24,7 +24,8 @@ Edit the backend .env and restart the API. The title, date, time, theatre, venue
 
 - Set `FRONTEND_URL` to the public HTTPS origin that serves the React app. Serve /ticket and /admin through the same index.html fallback. Proxy /api to FastAPI, stripping the /api prefix.
 - Set `CONTACT_EMAIL` and `CONTACT_PHONE` to the guest support details shown after a successful booking. Set `CONTACT_PHONE` before opening group bookings. If blank, the group page asks guests to contact the organizer without showing a phone link. These settings are independent of the sending address.
-- Set `MAIL_MODE=brevo`, `SENDER_EMAIL` to a verified sender and `BREVO_API_KEY` to a private [Brevo transactional email API](https://developers.brevo.com/reference/send-transac-email) key. Check the account's sending allowance and test delivery to a mailbox you control. A provider rejection releases a new hold. A successful API response only indicates acceptance for delivery.
+- Set `MAIL_MODE=resend` and `RESEND_API_KEY` to a private [Resend API key](https://resend.com/api-keys) with sending permission. Set `SENDER_EMAIL` to a plain address on a [domain verified in Resend](https://resend.com/docs/dashboard/domains/introduction). The backend adds the theatre name when configured. Keep the key on the server and restart the API after changing settings.
+- Guest confirmations, tickets and sold-out alerts all use the [Resend email API](https://resend.com/docs/api-reference/emails/send-email). Test delivery to a mailbox you control. A successful request means Resend accepted the message for delivery. An absent key or sender, a failed request or a provider rejection returns an error for guest emails and releases a new hold.
 - Use a stable private `JWT_SECRET` for all workers, for example the output of `python -c "import secrets; print(secrets.token_hex(32))"`. Without one, restarting the server invalidates logins and signed links sent on admin confirmation. Keep API keys and the signing secret out of Vite variables.
 - Use a persistent SQLite file on a single host or a shared PostgreSQL database with a postgresql+asyncpg URL. Run migrations before starting the server. Use HTTPS and configure rate limiting at the reverse proxy for /api/reservations and /api/auth/login to protect availability and email quota. No per-guest seat cap is imposed beyond availability.
 
@@ -49,4 +50,4 @@ uv run python -m unittest -v
 uv run alembic check
 ```
 
-The tests use temporary SQLite databases and never contact Brevo. Regenerate the frontend API with `npm run gen:api` after changing the schema.
+The tests use temporary SQLite databases and mock Resend's HTTP transport. Regenerate the frontend API with `npm run gen:api` after changing the schema.

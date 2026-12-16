@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     show_time: str = "16.00"
     seat_capacity: int = Field(default=300, ge=1)
     frontend_url: HttpUrl = HttpUrl("http://localhost:5173")
-    mail_mode: Literal["brevo", "console"] = "brevo"
-    brevo_api_key: str = ""
+    mail_mode: Literal["resend", "console"] = "resend"
+    resend_api_key: str = Field(default="", repr=False)
     sender_email: str = ""
     contact_email: str = ""
     contact_phone: str = ""
