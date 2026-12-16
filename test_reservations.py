@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import contextlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -248,18 +249,80 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.available(), 0)
             deliver.assert_awaited_once()
 
-    async def test_brevo_failure_releases_seats(self):
-        with (patch("app.services.reservations.send_ticket", send_ticket),
-              patch.object(get_settings(), "mail_mode", "brevo"),
-              patch.object(get_settings(), "brevo_api_key", "test"),
-              patch.object(get_settings(), "sender_email", "theatre@example.com"),
-              patch("app.services.mail.httpx.AsyncClient") as client):
-            post = client.return_value.__aenter__.return_value.post
-            post.side_effect = httpx.ConnectError("offline")
-            result = await self.client.post("/reservations", json=guest)
+    def mock_resend(self):
+        self.enterContext(patch("app.services.reservations.send_ticket", send_ticket))
+        self.enterContext(patch.multiple(
+            get_settings(), mail_mode="resend", resend_api_key="re_test",
+            sender_email="tickets@example.com", theatre="Gimnazija Smart",
+        ))
+        # Keep HTTPX request serialization and status handling, replacing only the network.
+        handler = AsyncMock(side_effect=lambda request: httpx.Response(200, json={"id": "email-id"}))
+        self.enterContext(patch.object(httpx.AsyncHTTPTransport, "handle_async_request", handler))
+        return handler
+
+    async def test_resend_guest_and_admin_tickets(self):
+        transport = self.mock_resend()
+        result = await self.client.post("/reservations", json=guest)
+        self.assertEqual(result.status_code, 201)
+        transport.assert_awaited_once()
+        request = transport.await_args.args[0]
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(str(request.url), "https://api.resend.com/emails")
+        self.assertEqual(request.headers["Authorization"], "Bearer re_test")
+        self.assertEqual(request.headers["Content-Type"], "application/json")
+        self.assertTrue(request.headers["User-Agent"])
+        message = json.loads(request.content)
+        self.assertEqual(set(message), {"from", "to", "subject", "html", "text"})
+        self.assertEqual(message["from"], "Gimnazija Smart <tickets@example.com>")
+        self.assertEqual(message["to"], [guest["email"]])
+        self.assertIn("Potvrdite rezervaciju", message["subject"])
+        self.assertIn("Preuzmite kartu", message["html"])
+        self.assertIn("15 minuta", message["text"])
+        token = message["html"].split("/ticket#")[1].split('"')[0]
+        self.assertIn(get_settings().ticket_url(token), message["text"])
+        ticket = await self.client.post("/ticket", json={"token": token})
+        self.assertEqual(ticket.json()["status"], "pending")
+
+        result = await self.client.post(f"{admin}/1/confirm", headers=self.auth)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(transport.await_count, 2)
+        confirmed = json.loads(transport.await_args.args[0].content)
+        self.assertIn("Vaša karta", confirmed["subject"])
+        self.assertEqual(confirmed["to"], [guest["email"]])
+        key = confirmed["html"].split("/ticket#")[1].split('"')[0]
+        ticket = await self.client.post("/ticket", json={"token": key})
+        self.assertEqual(ticket.json()["status"], "confirmed")
+
+    async def test_resend_group_hold_only_notifies_organizer_when_full(self):
+        transport = self.mock_resend()
+        with patch.multiple(get_settings(), seat_capacity=20, contact_email="office@example.com", theatre=""):
+            result = await self.client.post("/reservations", json={**guest, "seats": 20})
+            self.assertEqual(result.status_code, 201)
+            transport.assert_awaited_once()
+            alert = json.loads(transport.await_args.args[0].content)
+            self.assertEqual(alert["from"], "tickets@example.com")
+            self.assertEqual(alert["to"], ["office@example.com"])
+            self.assertEqual(alert["subject"], "All seats reserved")
+            self.assertNotIn("/ticket#", alert["html"])
+            self.assertNotIn(guest["email"], alert["text"])
+
+    async def test_resend_failure_releases_seats(self):
+        transport = self.mock_resend()
+        transport.side_effect = [httpx.ConnectError("offline"), httpx.Response(403), httpx.Response(429)]
+        for _ in range(3):
+            with self.assertLogs("app.services.mail", level="WARNING"):
+                result = await self.client.post("/reservations", json=guest)
             self.assertEqual(result.status_code, 503)
-            self.assertIn("Preuzmite kartu", post.await_args.kwargs["json"]["htmlContent"])
             self.assertEqual(await self.available(), 3)
+
+    async def test_missing_resend_configuration(self):
+        transport = self.mock_resend()
+        for field in ["resend_api_key", "sender_email"]:
+            with patch.object(get_settings(), field, " "):
+                result = await self.client.post("/reservations", json=guest)
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(await self.available(), 3)
+        transport.assert_not_awaited()
 
     async def test_local_email_preview(self):
         with (patch("app.services.reservations.send_ticket", send_ticket),

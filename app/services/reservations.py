@@ -142,7 +142,7 @@ async def save(
         await send_ticket(row, token or confirmed_ticket_link_key(row), HOLD_MINUTES)
     await session.commit()
 
-    # Public submissions must not block other guests while waiting for Brevo.
+    # Public submissions must not block other guests while waiting for email delivery.
     if reservation_id is None and not phone_hold:
         assert token is not None
         try:

@@ -61,20 +61,29 @@ async def _deliver(*, recipient: str, preview_name: str, subject: str, text: str
         print(f"Development email saved to {preview.resolve()}", flush=True)
         return
 
-    if not settings.brevo_api_key or not settings.sender_email:
+    api_key = settings.resend_api_key.strip()
+    sender = settings.sender_email.strip()
+    if not api_key or not sender:
         raise HTTPException(503, "Slanje imejlova nije podešeno. Obratite se organizatoru.")
 
+    name = settings.theatre.strip()
     message = {
-        "sender": {"email": settings.sender_email, "name": settings.theatre},
-        "to": [{"email": recipient}],
+        "from": f"{name} <{sender}>" if name else sender,
+        "to": [recipient],
         "subject": subject,
-        "textContent": text,
-        "htmlContent": html,
+        "text": text,
+        "html": html,
     }
     try:
         async with httpx.AsyncClient(timeout=8) as client:
-            result = await client.post("https://api.brevo.com/v3/smtp/email",
-                                       headers={"api-key": settings.brevo_api_key}, json=message)
+            result = await client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}", "User-Agent": "theatre-box-office/1.0"},
+                json=message,
+            )
             result.raise_for_status()
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        # Keep recipient details, ticket links and credentials out of the logs.
+        reason = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        logging.getLogger(__name__).warning("Resend delivery failed (%s)", reason)
         raise HTTPException(503, "Slanje imejla nije uspelo. Pokušajte ponovo kasnije.") from None
