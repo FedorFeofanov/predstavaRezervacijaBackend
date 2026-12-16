@@ -24,7 +24,7 @@ class Booking(BaseModel):
     @classmethod
     def printable_name(cls, value: str) -> str:
         if not value.isprintable():
-            raise ValueError("Please enter a name without control characters.")
+            raise ValueError("Unesite ime i prezime bez kontrolnih znakova.")
         return value
 
 

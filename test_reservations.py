@@ -99,7 +99,7 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
             post.side_effect = httpx.ConnectError("offline")
             result = await self.client.post("/reservations", json=guest)
             self.assertEqual(result.status_code, 503)
-            self.assertIn("Get your ticket", post.await_args.kwargs["json"]["htmlContent"])
+            self.assertIn("Preuzmite kartu", post.await_args.kwargs["json"]["htmlContent"])
             self.assertEqual(await self.available(), 3)
 
     async def test_local_email_preview(self):
@@ -110,7 +110,7 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status_code, 201)
             preview = Path(".outbox/ticket-001.html").read_text(encoding="utf-8")
             self.assertIn("&lt;Guest&gt;", preview)
-            self.assertIn("Get your ticket", preview)
+            self.assertIn("Preuzmite kartu", preview)
             token = preview.split("/ticket#")[1].split('"')[0]
             result = await self.client.post("/ticket/confirm", json={"token": token})
             self.assertEqual(result.json()["status"], "confirmed")
@@ -131,7 +131,7 @@ class Reservations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.available(), 0)
         export = await self.client.get(admin + "/export", headers=self.auth)
         self.assertEqual(list(csv.reader(export.text.splitlines()))[1][:5],
-                         ["#001", "'=Example", guest["email"], "3", "confirmed"])
+                         ["#001", "'=Example", guest["email"], "3", "Potvrđena"])
         await self.client.put(url, json={**body, "email": "new@example.com"}, headers=self.auth)
         self.assertEqual((await self.client.post("/ticket", json=key)).status_code, 404)
         self.assertEqual((await self.client.delete(url, headers=self.auth)).status_code, 204)

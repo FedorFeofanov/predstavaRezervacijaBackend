@@ -16,7 +16,7 @@ If the virtual environment already exists, you can replace `uv run` with `.\.ven
 
 Start the Vite app in the frontend directory with `npm ci` and `npm run dev`. Open [the reservation form](http://localhost:5173/) or [the admin panel](http://localhost:5173/admin). The [API explorer](http://127.0.0.1:8000/docs) runs on port 8000.
 
-In local development, `MAIL_MODE=console` writes each email to `.outbox/ticket-001.html` or the corresponding ticket number and prints the file path. Open the file and click **Get your ticket**. Confirm on the page, then reuse the same link to show or print the ticket. These local files contain names and private links. Keep the folder private and remove previews after testing.
+In local development, `MAIL_MODE=console` writes each email to `.outbox/ticket-001.html` or the corresponding ticket number and prints the file path. Open the file and click **Preuzmite kartu**. Confirm on the page, then reuse the same link to show or print the ticket. These local files contain names and private links. Keep the folder private and remove previews after testing.
 
 ## Configure a real performance
 

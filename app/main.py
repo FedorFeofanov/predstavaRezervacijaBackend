@@ -30,9 +30,9 @@ def _error(status_code: int, detail: str, headers: dict[str, str] | None = None)
     return handler
 
 
-app.add_exception_handler(InvalidCredentialsError, _error(401, "Invalid username or password"))
-app.add_exception_handler(InvalidTokenError, _error(401, "Please sign in again.", {"WWW-Authenticate": "Bearer"}))
-app.add_exception_handler(UserNotFoundError, _error(404, "User not found"))
+app.add_exception_handler(InvalidCredentialsError, _error(401, "Pogrešno korisničko ime ili lozinka."))
+app.add_exception_handler(InvalidTokenError, _error(401, "Prijavite se ponovo.", {"WWW-Authenticate": "Bearer"}))
+app.add_exception_handler(UserNotFoundError, _error(404, "Korisnik nije pronađen."))
 
 app.include_router(auth.router)
 app.include_router(users.router, dependencies=[Depends(require_admin)])

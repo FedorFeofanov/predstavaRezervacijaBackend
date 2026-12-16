@@ -15,11 +15,11 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 480
     debug: bool = False
 
-    play_title: str = "Midnight Waltz"
-    theatre: str = "Lumière Theatre"
-    venue: str = "Grand Hall, Belgrade"
-    show_date: str = "December 31, 2026"
-    show_time: str = "8:00 PM"
+    play_title: str = "Ponoćni valcer"
+    theatre: str = "Pozorište Lumière"
+    venue: str = "Velika sala, Beograd"
+    show_date: str = "31. decembar 2026."
+    show_time: str = "20:00"
     seat_capacity: int = Field(default=300, ge=1)
     frontend_url: HttpUrl = HttpUrl("http://localhost:5173")
     mail_mode: Literal["brevo", "console"] = "brevo"

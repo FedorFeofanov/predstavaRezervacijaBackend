@@ -49,21 +49,21 @@ def describe(row: Reservation, now: int) -> AdminReservation:
 async def by_id(session: AsyncSession, reservation_id: int) -> Reservation:
     row = await session.get(Reservation, reservation_id)
     if row is None:
-        raise HTTPException(404, "Reservation not found.")
+        raise HTTPException(404, "Rezervacija nije pronađena.")
     return row
 
 
 async def by_token(session: AsyncSession, token: str) -> Reservation:
     row = await session.scalar(select(Reservation).where(Reservation.token_hash == digest(token)))
     if row is None:
-        raise HTTPException(404, "This ticket link is invalid or has been cancelled.")
+        raise HTTPException(404, "Link do karte je neispravan ili više ne važi.")
     return row
 
 
 async def save(session: AsyncSession, data: Booking, reservation_id: int | None = None) -> Reservation:
     now = await lock_inventory(session)
     if data.seats > await available(session, now, reservation_id):
-        raise HTTPException(409, "There are not enough seats left. Please choose fewer seats.")
+        raise HTTPException(409, "Nema dovoljno slobodnih mesta. Izaberite manji broj mesta.")
 
     confirmed = isinstance(data, AdminBooking) and data.confirmed
     if reservation_id is None:

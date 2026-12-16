@@ -41,7 +41,7 @@ async def confirm_ticket(body: TicketKey, session: SessionDep):
     now = await lock_inventory(session)
     row = await by_token(session, body.token)
     if not row.confirmed and row.expires_at <= now:
-        raise HTTPException(410, "Your hold has expired. Please reserve again.")
+        raise HTTPException(410, "Rok za potvrdu je istekao. Rezervišite mesta ponovo.")
     row.confirmed = True
     await session.commit()
     return describe(row, now)
@@ -84,9 +84,11 @@ def timestamp(ms: int) -> str:
 async def export_reservations(session: SessionDep) -> Response:
     output = StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Ticket", "Name", "Email", "Seats", "Status", "Created (UTC)", "Hold expires (UTC)"])
+    writer.writerow(["Karta", "Ime i prezime", "Imejl", "Broj mesta", "Status",
+                     "Vreme rezervacije (UTC)", "Rok za potvrdu (UTC)"])
+    statuses = {"confirmed": "Potvrđena", "pending": "Čeka potvrdu", "expired": "Istekla"}
     for row in await list_reservations(session):
-        writer.writerow([f"#{row.id:03d}", cell(row.name), cell(row.email), row.seats, row.status,
+        writer.writerow([f"#{row.id:03d}", cell(row.name), cell(row.email), row.seats, statuses[row.status],
                          timestamp(row.created_at), "" if row.status == "confirmed" else timestamp(row.expires_at)])
     return Response(output.getvalue().encode("utf-8-sig"), media_type="text/csv",
-                    headers={"Content-Disposition": 'attachment; filename="reservations.csv"'})
+                    headers={"Content-Disposition": 'attachment; filename="rezervacije.csv"'})
